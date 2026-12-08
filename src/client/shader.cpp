@@ -813,6 +813,40 @@ void ShaderSource::generateShader(ShaderInfo &shaderinfo)
 		setter->onGenerate(name, constants);
 	}
 
+	// Multiple render targets (e.g. writing the bloom mask to the second
+	// color attachment) need a dialect-specific output function. This has
+	// to happen after the constant setters ran, since ENABLE_BLOOM is a
+	// setting-dependent constant.
+	if (constants.count("ENABLE_BLOOM") > 0) {
+		if (!m_fully_programmable) {
+			// legacy GLSL 1.20 driver
+			fragment_header += "void outputColor(vec4 color, vec4 mask)\n"
+				"{\n"
+				"\tgl_FragData[0] = color;\n"
+				"\tgl_FragData[1] = mask;\n"
+				"}\n";
+		} else if (m_have_glsl3) {
+			fragment_header += "layout(location = 1) out vec4 outBloomMask;\n"
+				"void outputColor(vec4 color, vec4 mask)\n"
+				"{\n"
+				"\toutFragColor = color;\n"
+				"\toutBloomMask = mask;\n"
+				"}\n";
+		} else if (driver->getDriverType() == video::EDT_OPENGL3) {
+			fragment_header += "void outputColor(vec4 color, vec4 mask)\n"
+				"{\n"
+				"\tgl_FragData[0] = color;\n"
+				"\tgl_FragData[1] = mask;\n"
+				"}\n";
+		} else {
+			// GLSL ES 1.00 has no multiple render targets
+			fragment_header += "void outputColor(vec4 color, vec4 mask)\n"
+				"{\n"
+				"\tgl_FragColor = color;\n"
+				"}\n";
+		}
+	}
+
 	for (auto &it : constants) {
 		// spaces could cause duplicates
 		assert(trim(it.first) == it.first);
@@ -910,6 +944,8 @@ void ShaderFeatures::setConstants(ShaderConstants &consts) const
 			consts["MAX_JOINTS"] = (int)max_joints;
 		}
 	}
+	if (emissive_light)
+		consts["EMISSIVE_LIGHT"] = (int)emissive_light;
 }
 
 void dumpShaderProgram(std::ostream &os,

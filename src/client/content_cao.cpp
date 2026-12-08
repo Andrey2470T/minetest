@@ -914,6 +914,10 @@ void GenericCAO::updateLight(u32 day_night_ratio)
 	// Encode light into color, adding a small boost
 	// based on the entity glow.
 	light = encode_light(light_at_pos, m_prop.glow);
+	// Export the glow level for the selective bloom mask: the blue
+	// channel of the material color is reserved for it (see
+	// object_shader).
+	light.setBlue(decode_light(m_prop.glow));
 
 	if (light != m_last_light) {
 		m_last_light = light;

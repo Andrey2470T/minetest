@@ -579,6 +579,20 @@ void COpenGLDriver::blitRenderTarget(IRenderTarget *from, IRenderTarget *to)
 			0, 0, dst->getSize().Width, dst->getSize().Height,
 			GL.COLOR_BUFFER_BIT | GL.DEPTH_BUFFER_BIT | GL.STENCIL_BUFFER_BIT, GL.NEAREST);
 
+	// Also resolve the additional color attachments (e.g. a bloom mask),
+	// which the blit above does not cover.
+	const u32 attachmentCount = core::min_(src->getTextureCount(), dst->getTextureCount());
+	for (u32 i = 1; i < attachmentCount; ++i) {
+		GL.ReadBuffer(GL_COLOR_ATTACHMENT0 + i);
+		GL.DrawBuffer(GL_COLOR_ATTACHMENT0 + i);
+		GL.BlitFramebuffer(
+				0, 0, src->getSize().Width, src->getSize().Height,
+				0, 0, dst->getSize().Width, dst->getSize().Height,
+				GL.COLOR_BUFFER_BIT, GL.NEAREST);
+	}
+	GL.ReadBuffer(GL_COLOR_ATTACHMENT0);
+	GL.DrawBuffer(GL_COLOR_ATTACHMENT0);
+
 	// This resets both read and draw framebuffer. Note that we bypass CacheHandler here.
 	GL.BindFramebuffer(GL.FRAMEBUFFER, prev_fbo_id);
 }

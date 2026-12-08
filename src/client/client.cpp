@@ -1922,6 +1922,12 @@ void Client::afterContentReceived()
 	m_nodedef->setNodeRegistrationStatus(true);
 	m_nodedef->runNodeResolveCallbacks();
 
+	// The light decoding table has to be ready before the node visuals
+	// are prepared: shader variants bake the decoded emissive light level
+	// of node definitions (see ShaderFeatures::emissive_light).
+	// cf. updateStaticLighting()
+	set_light_curve(g_settings->getFloat("display_gamma"));
+
 	infostream<<"- Updating node visuals"<<std::endl;
 	TextureUpdateArgs tu_args;
 	tu_args.last_time_ms = porting::getTimeMs();
@@ -1931,9 +1937,6 @@ void Client::afterContentReceived()
 	// Runs after fillNodeVisuals(), which is where ContentFeatures::visuals and thus
 	// minimap_color, and palette - the two values we care for in SSCSM, get populated
 	m_sscsm_controller->runEvent(this, std::make_unique<SSCSMEventAfterContentReceived>());
-
-	// cf. updateStaticLighting()
-	set_light_curve(g_settings->getFloat("display_gamma"));
 
 	infostream<<"- Starting mesh update thread"<<std::endl;
 	m_mesh_update_manager->start();
