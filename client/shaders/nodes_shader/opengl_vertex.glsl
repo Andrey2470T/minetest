@@ -232,7 +232,12 @@ void main(void)
 	light = max(light, ambientLight.rgb * ao);
 
 	tileColor = inVertexColor.rgb;
+#if ENABLE_TONE_MAPPING
+	// No clamping: the light above 1.0 is carried to the tone mapping.
+	varColor = vec4(light, 1.0);
+#else
 	varColor = vec4(clamp(light, 0.0, 1.0), 1.0);
+#endif
 
 #ifdef ENABLE_DYNAMIC_SHADOWS
 	if (f_shadow_strength > 0.0) {

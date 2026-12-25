@@ -163,7 +163,7 @@ void main(void)
 	light.b += max(0.0, 0.021 - abs(0.2 * brightness - 0.021) +
 		0.07 * brightness);
 
-	// The ambient light is a per-channel light floor ("minimum
+	// The ambient light is a per-channel light floor ("minimum"
 	// illumination"): it is occluded by the ambient occlusion factor
 	// like the light itself is, so the occlusion stays visible at any
 	// ambient brightness.
@@ -171,7 +171,12 @@ void main(void)
 	light.rgb = max(light.rgb, ambientLight.rgb * ao);
 
 	varHWColor = color.rgb;
+#if ENABLE_TONE_MAPPING
+	// No clamping: the light above 1.0 is carried to the tone mapping.
+	varColor = vec4(light.rgb, 1.0);
+#else
 	varColor = vec4(clamp(light.rgb, 0.0, 1.0), 1.0);
+#endif
 
 #ifdef ENABLE_DYNAMIC_SHADOWS
 	if (f_shadow_strength > 0.0) {
