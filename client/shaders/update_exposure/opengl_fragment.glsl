@@ -15,11 +15,6 @@ struct ExposureParams {
 uniform sampler2D exposure;
 uniform sampler2D screen;
 
-#ifdef ENABLE_BLOOM
-uniform float bloomStrength;
-#else
-const float bloomStrength = 1.0;
-#endif
 uniform ExposureParams exposureParams;
 uniform float animationTimerDelta;
 
@@ -51,10 +46,10 @@ void main(void)
 		}
 	}
 
-	float luminance = getLuminance(averageColor);
-	luminance /= n;
-
-	luminance /= pow(2., previousExposure) * bloomStrength * exposureParams.compensationFactor; // compensate for the configurable factors
+	// The measured texture contains the raw (gamma encoded) scene
+	// without any exposure applied yet, convert it to linear luminance.
+	averageColor /= n;
+	float luminance = getLuminance(pow(averageColor, vec3(2.2)));
 
 	luminance = clamp(luminance, exposureParams.luminanceMin, exposureParams.luminanceMax);
 

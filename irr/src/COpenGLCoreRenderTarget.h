@@ -304,6 +304,12 @@ public:
 		return Size;
 	}
 
+	//! Number of color textures assigned to this render target.
+	u32 getTextureCount() const
+	{
+		return Textures.size();
+	}
+
 	ITexture *getTexture() const
 	{
 		for (u32 i = 0; i < Textures.size(); ++i) {

@@ -591,6 +591,12 @@ void WieldMeshSceneNode::setLightColorAndAnimation(video::SColor color, float an
 	if (!m_meshnode)
 		return;
 
+	// The blue channel of the material color is reserved for the
+	// emissive light level (see object_shader); a wielded item does not
+	// emit light itself, emissive node items glow through their shader
+	// variant instead.
+	color.setBlue(0);
+
 	for (u32 i = 0; i < m_meshnode->getMaterialCount(); ++i) {
 		// Color
 		video::SMaterial &material = m_meshnode->getMaterial(i);

@@ -49,6 +49,10 @@ flat VARYING_ uint varTexLayer;
 #endif
 VARYING_ highp vec3 eyeVec;
 VARYING_ float nightRatio;
+#ifdef ENABLE_BLOOM
+// Emission factor of the fragment for the selective bloom mask
+CENTROID_ VARYING_ float emissionLight;
+#endif
 
 VARYING_ float vIDiff;
 
@@ -468,5 +472,12 @@ void main(void)
 	col = mix(fogColor * pow(fogColor / fogColorMax, vec4(2.0 * clarity)), col, clarity);
 	col = vec4(col.rgb, base.a);
 
+#ifdef ENABLE_BLOOM
+	// Selective bloom: write the bloom mask to the second color
+	// attachment (outputColor is generated per GLSL dialect). The color
+	// is multiplied by the emission factor computed in the vertex shader.
+	outputColor(col, vec4(col.rgb * emissionLight, 1.0));
+#else
 	gl_FragColor = col;
+#endif
 }

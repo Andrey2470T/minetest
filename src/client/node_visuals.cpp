@@ -7,6 +7,7 @@
 #include "mesh.h"
 #include "shader.h"
 #include "client.h"
+#include "light.h"
 #include "renderingengine.h"
 #include "texturesource.h"
 #include "wieldmesh.h" // createAnimationFrames
@@ -365,6 +366,7 @@ void NodeVisuals::updateTextures(ContentFeatures &f, ITextureSource *tsrc,
 	GetShaderCallback tile_shader = [&] (bool array_texture) {
 		ShaderFeatures features;
 		features.array_texture = array_texture;
+		features.emissive_light = decode_light(f.light_source);
 		return shdsrc->getShader("nodes_shader", material_type, drawtype, features);
 	};
 
@@ -373,6 +375,7 @@ void NodeVisuals::updateTextures(ContentFeatures &f, ITextureSource *tsrc,
 	GetShaderCallback overlay_shader = [&] (bool array_texture) {
 		ShaderFeatures features;
 		features.array_texture = array_texture;
+		features.emissive_light = decode_light(f.light_source);
 		return shdsrc->getShader("nodes_shader", overlay_material, drawtype, features);
 	};
 
@@ -430,6 +433,7 @@ void NodeVisuals::updateTextures(ContentFeatures &f, ITextureSource *tsrc,
 	GetShaderCallback special_shader = [&] (bool array_texture) {
 		ShaderFeatures features;
 		features.array_texture = array_texture;
+		features.emissive_light = decode_light(f.light_source);
 		return shdsrc->getShader("nodes_shader", special_material, drawtype, features);
 	};
 

@@ -13,6 +13,10 @@ CENTROID_ VARYING_ mediump vec2 varTexCoord;
 #ifdef USE_ARRAY_TEXTURE
 flat VARYING_ uint varTexLayer;
 #endif
+#ifdef ENABLE_BLOOM
+// Emission factor of the fragment for the selective bloom mask
+CENTROID_ VARYING_ float emissionLight;
+#endif
 
 #ifdef ENABLE_DYNAMIC_SHADOWS
 	// shadow uniforms
@@ -142,15 +146,23 @@ void main(void)
 #endif
 
 	// The material color carries the light values here (see
-	// content_cao.cpp / wieldmesh.cpp): its green and blue channels
-	// carry the light pre-multiplied with the brightness, the alpha
-	// the ratio of sunlight in it and the red channel the ambient
-	// occlusion factor (c.f. encode_light()). The vertex color is
-	// a hardware color (e.g. an item color), which is multiplied
-	// with the texture color in the fragment shader.
+	// content_cao.cpp / wieldmesh.cpp): its green channel carries the
+	// light pre-multiplied with the brightness, the alpha the ratio of
+	// sunlight in it, the red channel the ambient occlusion factor and
+	// the blue channel the emissive glow level of the object, which is
+	// used for the selective bloom mask (c.f. encode_light()). The
+	// vertex color is a hardware color (e.g. an item color), which is
+	// multiplied with the texture color in the fragment shader.
 	vec4 color = inVertexColor;
 	vec4 light = materialColor;
 	float ao = light.r;
+#ifdef ENABLE_BLOOM
+	// The blue channel carries the emissive glow level of the object
+	// (see encode_light()); the raw (halved) light value is needed for
+	// the bloom emission factor below.
+	float lightVal = light.g;
+	float emissiveLight = light.b;
+#endif
 
 	// The alpha gives the ratio of sunlight in the incoming light.
 	nightRatio = 1.0 - color.a * light.a;
@@ -176,6 +188,20 @@ void main(void)
 	varColor = vec4(light.rgb, 1.0);
 #else
 	varColor = vec4(clamp(light.rgb, 0.0, 1.0), 1.0);
+#endif
+
+#ifdef ENABLE_BLOOM
+	// Emission factor for the selective bloom mask: a glowing object
+	// glows the stronger, the darker its surroundings are. The object's
+	// own glow contribution (on the same halved brightness scale as
+	// lightVal) is subtracted from the incoming light so that it does
+	// not suppress its own glow.
+	float externalLight = max(0.0, lightVal - emissiveLight * 0.5);
+	vec3 externalColor = vec3(externalLight) * ((1.0 - nightRatio) * dayLight.rgb +
+		nightRatio * artificialLight.rgb) * 2.0;
+	float externalLuminance = clamp((externalColor.r + externalColor.g +
+		externalColor.b) / 3.0, 0.0, 1.0);
+	emissionLight = emissiveLight * (1.0 - externalLuminance);
 #endif
 
 #ifdef ENABLE_DYNAMIC_SHADOWS

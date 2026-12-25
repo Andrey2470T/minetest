@@ -26,6 +26,10 @@ CENTROID_ VARYING_ mediump vec2 varTexCoord;
 flat VARYING_ uint varTexLayer;
 #endif
 CENTROID_ VARYING_ float nightRatio;
+#ifdef ENABLE_BLOOM
+// Emission factor of the fragment for the selective bloom mask
+CENTROID_ VARYING_ float emissionLight;
+#endif
 
 #ifdef ENABLE_DYNAMIC_SHADOWS
 	// shadow uniforms
@@ -215,6 +219,11 @@ void main(void)
 	// attributes.
 	float ao = inVertexAuxAo;
 	nightRatio = 1.0 - inVertexColor.a;
+#ifdef ENABLE_BLOOM
+	// The raw (halved) light value, needed for the bloom emission factor
+	// below, before the light gets multiplied with the light color.
+	float lightVal = inVertexAuxLight;
+#endif
 	vec3 light = vec3(inVertexAuxLight) * (inVertexColor.a * dayLight.rgb +
 		nightRatio * artificialLight.rgb) * 2.0;
 
@@ -237,6 +246,27 @@ void main(void)
 	varColor = vec4(light, 1.0);
 #else
 	varColor = vec4(clamp(light, 0.0, 1.0), 1.0);
+#endif
+
+#ifdef ENABLE_BLOOM
+	// Emission factor for the selective bloom mask: an emissive node
+	// glows the stronger, the darker its surroundings are. The emissive
+	// light level is a shader constant coming from the node definition
+	// (see ShaderFeatures::emissive_light), so variants with and without
+	// emissive light differ and their mesh buffers are never merged.
+	// The own light contribution of the node (on the same halved
+	// brightness scale as the vertex light) is subtracted from the
+	// incoming light so that it does not suppress its own glow.
+#ifndef EMISSIVE_LIGHT
+#define EMISSIVE_LIGHT 0
+#endif
+	float emissiveLight = EMISSIVE_LIGHT / 255.0;
+	float externalLight = max(0.0, lightVal - emissiveLight * 0.5);
+	vec3 externalColor = vec3(externalLight) * ((1.0 - nightRatio) * dayLight.rgb +
+		nightRatio * artificialLight.rgb) * 2.0;
+	float externalLuminance = clamp((externalColor.r + externalColor.g +
+		externalColor.b) / 3.0, 0.0, 1.0);
+	emissionLight = emissiveLight * (1.0 - externalLuminance);
 #endif
 
 #ifdef ENABLE_DYNAMIC_SHADOWS

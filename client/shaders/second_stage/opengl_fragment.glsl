@@ -27,18 +27,22 @@ CENTROID_ VARYING_ mediump vec2 varTexCoord;
 VARYING_ float exposure; // linear exposure factor, see vertex shader
 #endif
 
-#ifdef ENABLE_BLOOM
+#if defined(ENABLE_BLOOM) || defined(VOLUMETRIC_LIGHT)
 
 vec4 applyBloom(vec4 color, vec2 uv)
 {
 	vec3 light = texture2D(bloom, uv).rgb;
-#ifdef ENABLE_BLOOM_DEBUG
+#if defined(ENABLE_BLOOM) && defined(ENABLE_BLOOM_DEBUG)
 	if (uv.x > 0.5 && uv.y < 0.5)
 		return vec4(light, color.a);
 	if (uv.x < 0.5)
 		return color;
 #endif
-	color.rgb = mix(color.rgb, light, bloomIntensity);
+	// The bloom chain only contains emissive fragments (selective bloom)
+	// or volumetric light, so the glow is added on top of the scene
+	// instead of being blended with it: a mix would darken all the
+	// places where the chain is black.
+	color.rgb += light * bloomIntensity;
 	return color;
 }
 
@@ -118,7 +122,7 @@ void main(void)
 #endif
 	}
 
-#ifdef ENABLE_BLOOM
+#if defined(ENABLE_BLOOM) || defined(VOLUMETRIC_LIGHT)
 	color = applyBloom(color, uv);
 #endif
 

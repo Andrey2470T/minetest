@@ -236,6 +236,12 @@ struct ShaderFeatures {
 	/// Joint transforms are expected in the JointMatrices UBO.
 	/// @see irr::video::IVideoDriver::setJointTransforms
 	bool skinning = false;
+	/// Emissive light level (decoded brightness, 0..255) of the node
+	/// definition the material is created for. Selective bloom uses it
+	/// as a shader constant; nodes with and without emissive light get
+	/// different shader variants, so mesh buffers of different emissive
+	/// light are never merged.
+	u8 emissive_light = 0;
 
 	void setConstants(ShaderConstants &consts) const;
 };

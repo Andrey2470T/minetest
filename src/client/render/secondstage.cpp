@@ -106,6 +106,8 @@ RenderStep *addPostProcessing(RenderPipeline *pipeline, RenderStep *previousStep
 
 	static const u8 TEXTURE_MSAA_COLOR = 7;
 	static const u8 TEXTURE_MSAA_DEPTH = 8;
+	static const u8 TEXTURE_BLOOM_MASK = 9;
+	static const u8 TEXTURE_MSAA_BLOOM_MASK = 11;
 
 	static const u8 TEXTURE_SCALE_DOWN = 10;
 	static const u8 TEXTURE_SCALE_UP = 20;
@@ -113,7 +115,6 @@ RenderStep *addPostProcessing(RenderPipeline *pipeline, RenderStep *previousStep
 	// because bloom_format is floating point
 	const bool bloom_available = driver->queryFeature(video::EVDF_RENDER_TO_FLOAT_TEXTURE);
 	const bool enable_bloom = g_settings->getBool("enable_bloom") && bloom_available;
-	const bool enable_volumetric_light = g_settings->getBool("enable_volumetric_lighting") && enable_bloom;
 	const bool enable_auto_exposure = g_settings->getBool("enable_auto_exposure") && bloom_available;
 	if (g_settings->getBool("enable_bloom") && !bloom_available) {
 		warningstream << "Ignoring configured bloom since it's not supported by "
@@ -125,7 +126,7 @@ RenderStep *addPostProcessing(RenderPipeline *pipeline, RenderStep *previousStep
 	}
 
 	verbosestream << "addPostProcessing(): bloom = "
-		<< enable_bloom << (enable_volumetric_light ? " + volumetric" : "")
+		<< enable_bloom << (g_settings->getBool("enable_volumetric_lighting") ? " + volumetric" : "")
 		<< ", exposure = " << enable_auto_exposure << std::endl;
 
 	const std::string antialiasing = g_settings->get("antialiasing");
@@ -158,6 +159,10 @@ RenderStep *addPostProcessing(RenderPipeline *pipeline, RenderStep *previousStep
 		scale *= antialiasing_scale;
 	}
 
+	// color_format can be a normalized integer format, but bloom requires
+	// values outside of [0,1] so this needs to be a different one.
+	const auto bloom_format = video::ECF_A16B16G16R16F;
+
 	if (enable_msaa) {
 		buffer->setTexture(TEXTURE_MSAA_COLOR, scale, "3d_render_msaa", color_format, false, antialiasing_scale);
 		buffer->setTexture(TEXTURE_MSAA_DEPTH, scale, "3d_depthmap_msaa", depth_format, false, antialiasing_scale);
@@ -168,16 +173,35 @@ RenderStep *addPostProcessing(RenderPipeline *pipeline, RenderStep *previousStep
 	buffer->setTexture(TEXTURE_EXPOSURE_2, core::dimension2du(1,1), "exposure_2", color_format, /*clear:*/ true);
 	buffer->setTexture(TEXTURE_DEPTH, scale, "3d_depthmap", depth_format);
 
-	// attach buffer to the previous step
-	if (enable_msaa) {
-		TextureBufferOutput *msaa = pipeline->createOwned<TextureBufferOutput>(buffer, std::vector<u8> { TEXTURE_MSAA_COLOR }, TEXTURE_MSAA_DEPTH);
-		previousStep->setRenderTarget(msaa);
-		TextureBufferOutput *normal = pipeline->createOwned<TextureBufferOutput>(buffer, std::vector<u8> { TEXTURE_COLOR }, TEXTURE_DEPTH);
-		pipeline->addStep<ResolveMSAAStep>(msaa, normal);
-	} else {
-		previousStep->setRenderTarget(pipeline->createOwned<TextureBufferOutput>(buffer, std::vector<u8> { TEXTURE_COLOR }, TEXTURE_DEPTH));
+	// Selective bloom: while the 3D scene is rendered, emissive fragments
+	// (nodes with a light source, objects with glow) additionally write
+	// their color multiplied by an emission factor to a second color
+	// attachment, the bloom mask. The mask is cleared together with the
+	// color attachment when the render target gets activated each frame.
+	if (enable_bloom) {
+		buffer->setTexture(TEXTURE_BLOOM_MASK, scale, "bloom_mask", bloom_format);
+		if (enable_msaa)
+			buffer->setTexture(TEXTURE_MSAA_BLOOM_MASK, scale, "bloom_mask_msaa", bloom_format, false, antialiasing_scale);
 	}
 
+	// attach buffer to the previous step
+	if (enable_msaa) {
+		std::vector<u8> msaa_textures = { TEXTURE_MSAA_COLOR };
+		if (enable_bloom)
+			msaa_textures.push_back(TEXTURE_MSAA_BLOOM_MASK);
+		TextureBufferOutput *msaa = pipeline->createOwned<TextureBufferOutput>(buffer, msaa_textures, TEXTURE_MSAA_DEPTH);
+		previousStep->setRenderTarget(msaa);
+		std::vector<u8> normal_textures = { TEXTURE_COLOR };
+		if (enable_bloom)
+			normal_textures.push_back(TEXTURE_BLOOM_MASK);
+		TextureBufferOutput *normal = pipeline->createOwned<TextureBufferOutput>(buffer, normal_textures, TEXTURE_DEPTH);
+		pipeline->addStep<ResolveMSAAStep>(msaa, normal);
+	} else {
+		std::vector<u8> textures = { TEXTURE_COLOR };
+		if (enable_bloom)
+			textures.push_back(TEXTURE_BLOOM_MASK);
+		previousStep->setRenderTarget(pipeline->createOwned<TextureBufferOutput>(buffer, textures, TEXTURE_DEPTH));
+	}
 	// shared variables
 	u32 shader_id;
 
@@ -185,31 +209,55 @@ RenderStep *addPostProcessing(RenderPipeline *pipeline, RenderStep *previousStep
 	// (this affects the bloom strength, so don't blindly change it)
 	const u8 MIPMAP_LEVELS = 4;
 
-	// color_format can be a normalized integer format, but bloom requires
-	// values outside of [0,1] so this needs to be a different one.
-	const auto bloom_format = video::ECF_A16B16G16R16F;
-
 	// post-processing stage
 
 	u8 source = TEXTURE_COLOR;
 
-	// common downsampling step for bloom or autoexposure
-	if (enable_bloom || enable_auto_exposure) {
+	// Volumetric light does not depend on bloom being enabled: it only
+	// needs the floating point textures of the blur chain to travel
+	// through to the screen.
+	const bool volumetric_configured = g_settings->getBool("enable_volumetric_lighting");
+	const bool enable_volumetric_light = volumetric_configured && bloom_available;
+
+	// common downsampling step for bloom, volumetric light or autoexposure
+	if (enable_bloom || enable_auto_exposure || enable_volumetric_light) {
 
 		v2f downscale = scale * 0.5f;
 		for (u8 i = 0; i < MIPMAP_LEVELS; i++) {
 			buffer->setTexture(TEXTURE_SCALE_DOWN + i, downscale, std::string("downsample") + std::to_string(i), bloom_format);
-			if (enable_bloom)
+			if (enable_bloom || volumetric_configured)
 				buffer->setTexture(TEXTURE_SCALE_UP + i, downscale, std::string("upsample") + std::to_string(i), bloom_format);
 			downscale *= 0.5f;
+		}
+
+		// The auto exposure metering must observe the rendered scene. The
+		// bloom chain below starts at the bloom mask (emissive fragments
+		// only), so the scene is downsampled and metered first, before
+		// the bloom blur overwrites the downsample chain.
+		if (enable_auto_exposure) {
+			shader_id = client->getShaderSource()->getShaderRaw("bloom_downsample");
+			u8 meter_source = TEXTURE_COLOR;
+			for (u8 i = 0; i < MIPMAP_LEVELS; i++) {
+				auto step = pipeline->addStep<PostProcessingStep>(shader_id, std::vector<u8> { meter_source });
+				step->setRenderSource(buffer);
+				step->setBilinearFilter(0, true);
+				step->setRenderTarget(pipeline->createOwned<TextureBufferOutput>(buffer, TEXTURE_SCALE_DOWN + i));
+				meter_source = TEXTURE_SCALE_DOWN + i;
+			}
+
+			shader_id = client->getShaderSource()->getShaderRaw("update_exposure");
+			auto update_exposure = pipeline->addStep<PostProcessingStep>(shader_id, std::vector<u8> { TEXTURE_EXPOSURE_1, u8(TEXTURE_SCALE_DOWN + MIPMAP_LEVELS - 1) });
+			update_exposure->setBilinearFilter(1, true);
+			update_exposure->setRenderSource(buffer);
+			update_exposure->setRenderTarget(pipeline->createOwned<TextureBufferOutput>(buffer, TEXTURE_EXPOSURE_2));
 		}
 
 		if (enable_bloom) {
 			buffer->setTexture(TEXTURE_BLOOM, scale, "bloom", bloom_format);
 
-			// get bright spots
+			// extract the bright emissive fragments from the bloom mask
 			u32 shader_id = client->getShaderSource()->getShaderRaw("extract_bloom");
-			RenderStep *extract_bloom = pipeline->addStep<PostProcessingStep>(shader_id, std::vector<u8> { source, TEXTURE_EXPOSURE_1 });
+			RenderStep *extract_bloom = pipeline->addStep<PostProcessingStep>(shader_id, std::vector<u8> { TEXTURE_BLOOM_MASK, TEXTURE_EXPOSURE_1 });
 			extract_bloom->setRenderSource(buffer);
 			extract_bloom->setRenderTarget(pipeline->createOwned<TextureBufferOutput>(buffer, TEXTURE_BLOOM));
 			source = TEXTURE_BLOOM;
@@ -218,8 +266,8 @@ RenderStep *addPostProcessing(RenderPipeline *pipeline, RenderStep *previousStep
 		u8 downsample_start = 0;
 		if (enable_volumetric_light) {
 			// The volumetric pass is expensive (a raymarch per target pixel)
-			// and its output only reaches the screen through the blur of the
-			// bloom chain, whose first target is half resolution anyway. So
+			// and its output only reaches the screen through the blur of
+			// the bloom chain, whose first target is half resolution anyway. So
 			// with performance_tradeoffs enabled, render it directly into the
 			// first downsample target and skip the then-redundant first
 			// bloom_downsample step.
@@ -253,8 +301,9 @@ RenderStep *addPostProcessing(RenderPipeline *pipeline, RenderStep *previousStep
 		}
 	}
 
-	// Bloom pt 2
-	if (enable_bloom) {
+	// Upsample: needed by bloom and by volumetric light (the rays travel
+	// to the screen through the same blur chain).
+	if (enable_bloom || enable_volumetric_light) {
 		// upsample
 		shader_id = client->getShaderSource()->getShaderRaw("bloom_upsample");
 		for (u8 i = MIPMAP_LEVELS - 1; i > 0; i--) {
@@ -265,15 +314,6 @@ RenderStep *addPostProcessing(RenderPipeline *pipeline, RenderStep *previousStep
 			step->setRenderTarget(pipeline->createOwned<TextureBufferOutput>(buffer, u8(TEXTURE_SCALE_UP + i - 1)));
 			source = TEXTURE_SCALE_UP + i - 1;
 		}
-	}
-
-	// Dynamic Exposure pt2
-	if (enable_auto_exposure) {
-		shader_id = client->getShaderSource()->getShaderRaw("update_exposure");
-		auto update_exposure = pipeline->addStep<PostProcessingStep>(shader_id, std::vector<u8> { TEXTURE_EXPOSURE_1, u8(TEXTURE_SCALE_DOWN + MIPMAP_LEVELS - 1) });
-		update_exposure->setBilinearFilter(1, true);
-		update_exposure->setRenderSource(buffer);
-		update_exposure->setRenderTarget(pipeline->createOwned<TextureBufferOutput>(buffer, TEXTURE_EXPOSURE_2));
 	}
 
 	// FXAA
